@@ -41,7 +41,7 @@ pub fn qoder_binary() -> PathBuf {
     PathBuf::from("qoder")
 }
 
-fn state(st: &State<'_, Arc<AppState>>) -> &AppState {
+fn state<'a>(st: &'a State<'a, Arc<AppState>>) -> &'a AppState {
     st
 }
 
@@ -441,7 +441,7 @@ pub async fn session_open(
             .await
             .map_err(|e| e.to_string())?;
         for ev in events {
-            cloud::project_event(&app, &st.registry, &st.cloud, &conn_id, &session_id, &ev);
+            cloud::project_event(&app, &st.registry, &conn_id, &session_id, &ev);
         }
         if !st.cloud.is_streaming(&session_id) {
             st.cloud.start_stream(
@@ -718,7 +718,7 @@ pub fn pat_status(st: State<'_, Arc<AppState>>) -> PatStatus {
     let pat = st.secrets.pat();
     PatStatus {
         set: pat.is_some(),
-        masked: pat.map(|p| Secrets::masked(&p)),
+        masked: pat.as_deref().map(Secrets::masked),
         storage: st.secrets.source(),
     }
 }

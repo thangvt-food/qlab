@@ -415,20 +415,15 @@ pub async fn stream_session(
                 backoff = Duration::from_secs(1);
                 let mut stream = resp.bytes_stream();
                 let mut buf = String::new();
-                let mut broken = false;
                 loop {
                     let next = tokio::select! {
                         v = stream.next() => v,
                         _ = cancel.recv() => return,
                     };
                     match next {
-                        None => {
-                            broken = true;
-                            break;
-                        }
+                        None => break,
                         Some(Err(e)) => {
                             log::warn!("cloud stream lỗi: {e}");
-                            broken = true;
                             break;
                         }
                         Some(Ok(bytes)) => {
@@ -448,9 +443,6 @@ pub async fn stream_session(
                             }
                         }
                     }
-                }
-                if !broken {
-                    return;
                 }
             }
         }

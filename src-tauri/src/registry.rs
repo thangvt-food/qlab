@@ -3,7 +3,7 @@ use std::sync::Arc;
 use dashmap::DashMap;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_notification::ExtNotification;
+use tauri_plugin_notification::NotificationExt;
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 use crate::acp::conn::Conn;
@@ -82,7 +82,11 @@ impl Registry {
     }
 
     pub fn all_status(&self) -> Vec<ConnStatus> {
-        self.inner.states.iter().map(|s| s.value().clone()).collect()
+        self.inner
+            .states
+            .iter()
+            .map(|s| s.value().clone())
+            .collect()
     }
 
     pub fn session(
@@ -173,12 +177,14 @@ impl Registry {
         self.inner
             .permissions
             .remove(&(conn_id.to_string(), request_id))
+            .map(|(_, parked)| parked)
     }
 
     pub fn forget_permission(&self, conn_id: &str, request_id: u64) {
         self.inner
             .permissions
-            .remove(&(conn_id.to_string(), request_id));
+            .remove(&(conn_id.to_string(), request_id))
+            .map(|(_, parked)| parked);
     }
 
     pub fn take_permissions_for(&self, conn_id: &str) -> Vec<Parked> {
@@ -190,7 +196,12 @@ impl Registry {
             .map(|p| p.key().1)
             .collect();
         ids.into_iter()
-            .filter_map(|id| self.inner.permissions.remove(&(conn_id.to_string(), id)))
+            .filter_map(|id| {
+                self.inner
+                    .permissions
+                    .remove(&(conn_id.to_string(), id))
+                    .map(|(_, parked)| parked)
+            })
             .collect()
     }
 
@@ -217,13 +228,7 @@ impl Registry {
             .notification()
             .builder()
             .title("qlab — đang chờ bạn duyệt")
-            .body(
-                req.tool_call
-                    .title
-                    .chars()
-                    .take(140)
-                    .collect::<String>(),
-            )
+            .body(req.tool_call.title.chars().take(140).collect::<String>())
             .show();
     }
 }

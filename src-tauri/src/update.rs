@@ -74,7 +74,7 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         .await;
     if let Err(e) = result {
         let msg = e.to_string();
-        status(&app, "error", Some(msg));
+        status(&app, "error", Some(msg.clone()));
         return Err(msg);
     }
     status(&app, "ready", Some("đã cài, khởi động lại".into()));

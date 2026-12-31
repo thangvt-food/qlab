@@ -56,7 +56,9 @@ pub fn build(app: &AppHandle) {
 
     // TrayIcon removes itself on drop, so the handle has to stay owned by the app.
     match builder.build(app) {
-        Ok(tray) => app.manage(tray),
+        Ok(tray) => {
+            app.manage(tray);
+        }
         Err(e) => log::warn!("không tạo được tray: {e}"),
     };
 }

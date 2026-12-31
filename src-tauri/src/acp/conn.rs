@@ -104,16 +104,16 @@ impl Conn {
         self.alive.store(false, Ordering::Relaxed);
         let mut child = self.child.lock().await;
         let _ = child.start_kill();
-        for (_, tx) in self.pending.iter() {
-            let _ = tx.send(Err(Error::Cancelled));
+        for entry in self.pending.iter() {
+            let _ = entry.value().send(Err(Error::Cancelled));
         }
         self.pending.clear();
     }
 
-    pub fn fail_all(&self, err: Error) {
+    pub fn fail_all(&self, reason: &str) {
         self.alive.store(false, Ordering::Relaxed);
-        for (_, tx) in self.pending.iter() {
-            let _ = tx.send(Err(err.clone()));
+        for entry in self.pending.iter() {
+            let _ = entry.value().send(Err(Error::Acp(reason.to_string())));
         }
         self.pending.clear();
     }
@@ -153,7 +153,7 @@ pub async fn reader_loop(
             }
         }
     }
-    conn.fail_all(Error::Acp("luồng stdio đã đóng".into()));
+    conn.fail_all("luồng stdio đã đóng");
     let closed = registry.take_permissions_for(&conn.id);
     for p in closed {
         let _ = app.emit(

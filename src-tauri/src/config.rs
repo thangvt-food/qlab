@@ -88,7 +88,7 @@ impl ConfigStore {
     }
 
     /// Write-then-rename so a crash mid-save cannot truncate the config.
-    fn write_json<T: Serialize>(&self, name: &str, value: &T) -> Result<()> {
+    fn write_json<T: Serialize + ?Sized>(&self, name: &str, value: &T) -> Result<()> {
         let path = self.file(name);
         let tmp = path.with_extension("json.tmp");
         let body = serde_json::to_string_pretty(value)?;

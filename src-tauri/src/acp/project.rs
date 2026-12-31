@@ -588,7 +588,7 @@ impl SessionState {
     }
 }
 
-pub fn set_current_value(opts: &mut [ConfigOption], id: &str, value: &str) {
+pub fn set_current_value(opts: &mut Vec<ConfigOption>, id: &str, value: &str) {
     if let Some(o) = opts.iter_mut().find(|o| o.id == id) {
         o.current_value = Some(value.to_string());
     } else {

@@ -73,7 +73,7 @@ pub fn run() {
             let handle = app.handle().clone();
             let config_dir: PathBuf = handle.path().app_config_dir()?;
             let data_dir: PathBuf = handle.path().app_data_dir()?;
-            let store = config::ConfigStore::new(config_dir.clone())?;
+            let store = Arc::new(config::ConfigStore::new(config_dir.clone())?);
             let state = Arc::new(AppState {
                 registry: registry::Registry::shared(),
                 store: Arc::clone(&store),
