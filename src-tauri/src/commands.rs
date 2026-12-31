@@ -383,6 +383,57 @@ fn cwd_from_ledger(session_id: &str) -> Option<String> {
     loose
 }
 
+/// qodercli giữ title trong index riêng và index không cập nhật cho phiên tạo qua
+/// ACP: `session/list` trả "Empty conversation" đúng cho mấy phiên mới nhất, nên
+/// đầu sidebar toàn nhãn vô nghĩa. Dòng nhắn đầu của người dùng trong ledger là
+/// nhãn đủ dùng và nằm rất gần đầu tệp (đo: 7 phiên ~3 ms, cả 54 phiên ~95 ms).
+fn title_from_ledger(session_id: &str) -> Option<String> {
+    if session_id.is_empty()
+        || !session_id
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '-')
+    {
+        return None;
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    let rd = std::fs::read_dir(Path::new(&home).join(".qoder/projects")).ok()?;
+    for dir in rd.flatten() {
+        let Ok(file) = std::fs::File::open(dir.path().join(format!("{session_id}.jsonl"))) else {
+            continue;
+        };
+        let reader = std::io::BufReader::new(std::io::Read::take(file, 256 * 1024));
+        for line in std::io::BufRead::lines(reader).take(512).flatten() {
+            let Ok(record) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let Some(message) = record.get("message") else {
+                continue;
+            };
+            let human = record.get("type").and_then(Value::as_str) == Some("human")
+                || message.get("role").and_then(Value::as_str) == Some("user");
+            if !human || record.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let text = match message.get("content") {
+                Some(Value::String(s)) => Some(s.as_str()),
+                Some(Value::Array(parts)) => parts.iter().find_map(|p| {
+                    (p.get("type").and_then(Value::as_str) == Some("text"))
+                        .then(|| p.get("text").and_then(Value::as_str))
+                        .flatten()
+                }),
+                _ => None,
+            };
+            // Bản ghi `<local-command-caveat>…` là text do CLI chèn, không phải câu hỏi.
+            let said = text.map(str::trim).filter(|s| !s.is_empty() && !s.starts_with('<'));
+            if let Some(said) = said {
+                let one = said.split_whitespace().collect::<Vec<_>>().join(" ");
+                return Some(one.chars().take(80).collect());
+            }
+        }
+    }
+    None
+}
+
 #[tauri::command]
 pub async fn sessions_list(
     conn_id: String,
@@ -431,10 +482,17 @@ pub async fn sessions_list(
     Ok(rows
         .iter()
         .filter_map(|r| {
+            let session_id = r.get("sessionId")?.as_str()?.to_string();
+            let listed = r
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && *t != "Empty conversation")
+                .map(str::to_string);
             Some(SessionRow {
                 conn_id: conn_id.clone(),
-                session_id: r.get("sessionId")?.as_str()?.to_string(),
-                title: r.get("title").and_then(Value::as_str).map(str::to_string),
+                title: listed.or_else(|| title_from_ledger(&session_id)),
+                session_id,
                 cwd: r
                     .get("cwd")
                     .and_then(Value::as_str)
