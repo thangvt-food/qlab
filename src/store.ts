@@ -64,6 +64,17 @@ export function shortId(id: string, n = 8): string {
   return id.length <= n ? id : id.slice(0, n);
 }
 
+/**
+ * Nhãn do CLI đặt thì vô dụng với phiên tạo qua ACP: index title không cập nhật nên
+ * "Empty conversation" dính trên cả tab lẫn sidebar, còn text CLI chèn thì mở đầu
+ * bằng `<` (`<local-command-caveat>`). Xem qua những cái đó mới tới nhãn thật.
+ */
+export function usableTitle(title?: string): string | undefined {
+  const t = title?.trim();
+  if (!t || t === "Empty conversation" || t.startsWith("<")) return undefined;
+  return t;
+}
+
 export function isAllow(o: PermissionOption): boolean {
   return o.kind.startsWith("allow");
 }
@@ -155,6 +166,8 @@ function normalizeTool(t: ToolCallView): ToolCallView {
 const DEFAULT_SIDEBAR = 268;
 /** Số tab nhớ lại giữa các lần mở app; nhiều hơn là CLI phải load lại cả chục transcript. */
 const MAX_RESTORED_TABS = 5;
+/** Phiên mở ở terminal khác không phát tín hiệu gì cho qlab nên phải tự hỏi lại. */
+const SESSION_POLL_MS = 20000;
 
 class Store {
   private s: State = {
@@ -196,6 +209,7 @@ class Store {
    */
   private restoring = false;
   private tick: number | null = null;
+  private scan: number | null = null;
 
   // ---------------------------------------------------------------- subscribe
 
@@ -362,12 +376,12 @@ class Store {
 
   titleOf(key: string): string {
     const view = this.s.views.get(key);
-    if (view?.meta?.title) return view.meta.title;
+    const meta = usableTitle(view?.meta?.title);
+    if (meta) return meta;
     const { connId, sessionId } = parseKey(key);
     const row = this.rowsFor(connId).find((r) => r.sessionId === sessionId);
-    // CLI trả về "Empty conversation" cho phiên tạo qua ACP và không đặt lại, nên
-    // bốn tab mới cùng tên một khối — lấy dòng nhắn đầu làm nhãn để phân biệt.
-    if (row?.title && row.title !== "Empty conversation") return row.title;
+    const listed = usableTitle(row?.title);
+    if (listed) return listed;
     const head = view?.items.find((i) => i.kind === "user");
     if (head?.kind === "user") {
       const said = head.text.trim();
@@ -693,6 +707,10 @@ class Store {
       this.fail("khởi động", e);
     }
     if (this.tick === null) this.tick = window.setInterval(() => this.bump(), 30000);
+    // `boot()` chạy lại khi reconnect nên phải guards kẻo chồng interval.
+    if (this.scan === null) {
+      this.scan = window.setInterval(() => void this.rescan(), SESSION_POLL_MS);
+    }
   }
 
   private async ensureEvents() {
@@ -709,6 +727,10 @@ class Store {
     if (this.tick !== null) {
       window.clearInterval(this.tick);
       this.tick = null;
+    }
+    if (this.scan !== null) {
+      window.clearInterval(this.scan);
+      this.scan = null;
     }
     if (this.flushTimer !== null) {
       window.clearTimeout(this.flushTimer);
@@ -727,6 +749,17 @@ class Store {
   private async loadSessionsForConnected() {
     const ready = this.s.conns.filter((c) => c.state === "ready");
     for (const c of ready) await this.refreshSessions(c.connId);
+  }
+
+  /**
+   * qodercli mở ở terminal khác chẳng báo gì cho qlab nên danh sách phải tự đi hỏi
+   * lại; thiếu bước này là phiên mới ở nơi khác không bao giờ xuất hiện. Cloud đã có
+   * SSE riêng nên không nổ API định kỳ.
+   */
+  private async rescan() {
+    if (this.restoring || document.hidden) return;
+    const live = this.s.conns.filter((c) => c.state === "ready" && c.connId !== CLOUD_CONN);
+    for (const c of live) await this.refreshSessions(c.connId);
   }
 
   private restoreTabs() {

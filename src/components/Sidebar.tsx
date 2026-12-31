@@ -1,6 +1,6 @@
 // Sidebar: one block per host (local, ssh, cloud) with its sessions.
 import { useState, useSyncExternalStore } from "react";
-import { CLOUD_CONN, keyOf, relTime, shortId, store } from "../store";
+import { CLOUD_CONN, keyOf, relTime, shortId, store, usableTitle } from "../store";
 import type { HostCfg } from "../types";
 import { Badge, cx, StateDot } from "./common";
 
@@ -19,7 +19,9 @@ function HostBlock(props: { host: HostCfg; query: string }) {
   const state = store.hostState(host.id);
   const rows = store.rowsFor(connId);
   const q = query.trim().toLowerCase();
-  const list = q ? rows.filter((r) => (r.title ?? r.sessionId).toLowerCase().includes(q)) : rows;
+  const list = q
+    ? rows.filter((r) => (usableTitle(r.title) ?? r.sessionId).toLowerCase().includes(q))
+    : rows;
   const active = store.activeKey();
   const ready = cloud || state === "ready";
 
@@ -98,10 +100,12 @@ function HostBlock(props: { host: HostCfg; query: string }) {
                     <span className="srow__pulse" title={`${n} yêu cầu chờ duyệt`} />
                   ) : v?.turnActive ? (
                     <span className="spin spin--sm" title="đang chạy" />
+                  ) : r.live && !v?.resumed ? (
+                    <span className="srow__other" title="đang chạy ở nơi khác" />
                   ) : (
                     <span className="srow__gap" />
                   )}
-                  <span className="srow__title">{r.title ?? shortId(r.sessionId)}</span>
+                  <span className="srow__title">{usableTitle(r.title) ?? shortId(r.sessionId)}</span>
                   <span className="srow__time">{relTime(r.updatedAt)}</span>
                   <Badge n={n} tone="warn" />
                   {v?.turnActive ? <span className="srow__live" title="đang chạy" /> : null}

@@ -53,6 +53,9 @@ pub struct SessionRow {
     pub cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+    /// Phiên có ledger vừa được ghi dù qlab không chạy turn nào → đang chạy ở nơi khác.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
 }
 
 #[derive(Serialize, Clone, Debug)]

@@ -513,6 +513,15 @@ code,
   border-radius: 50%;
   background: var(--accent);
 }
+/* ledger vừa được ghi trong lúc qlab không chạy turn nào → nơi khác đang làm. */
+.srow__other {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  animation: pulse 1.6s ease-in-out infinite;
+}
 .srow__title {
   flex: 1;
   min-width: 0;
@@ -1862,6 +1871,7 @@ code,
   .dot--connecting,
   .dot--reconnecting,
   .srow__pulse,
+  .srow__other,
   .attention__count,
   .caret {
     animation: none !important;

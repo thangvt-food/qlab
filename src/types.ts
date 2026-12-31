@@ -36,6 +36,8 @@ export interface SessionRow {
   title?: string;
   cwd?: string;
   updatedAt?: string;
+  /** ledger vừa được ghi mà qlab không chạy turn nào → phiên đang chạy chỗ khác. */
+  live?: boolean;
 }
 
 export interface SelectOption {

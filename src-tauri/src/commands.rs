@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -385,50 +387,83 @@ fn cwd_from_ledger(session_id: &str) -> Option<String> {
 
 /// qodercli giữ title trong index riêng và index không cập nhật cho phiên tạo qua
 /// ACP: `session/list` trả "Empty conversation" đúng cho mấy phiên mới nhất, nên
-/// đầu sidebar toàn nhãn vô nghĩa. Dòng nhắn đầu của người dùng trong ledger là
-/// nhãn đủ dùng và nằm rất gần đầu tệp (đo: 7 phiên ~3 ms, cả 54 phiên ~95 ms).
-fn title_from_ledger(session_id: &str) -> Option<String> {
-    if session_id.is_empty()
-        || !session_id
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() || c == '-')
-    {
-        return None;
-    }
-    let home = std::env::var("HOME").unwrap_or_default();
-    let rd = std::fs::read_dir(Path::new(&home).join(".qoder/projects")).ok()?;
-    for dir in rd.flatten() {
-        let Ok(file) = std::fs::File::open(dir.path().join(format!("{session_id}.jsonl"))) else {
+/// đầu sidebar toàn nhãn vô nghĩa. Ledger `<project>/<sessionId>.jsonl` thì có đủ,
+/// mà bản ghi nhắn đầu nằm rất gần đầu tệp (đo: 7 phiên ~3 ms, cả 54 ~95 ms).
+///
+/// Quét một lượt `~/.qoder/projects/*` thay vì tìm theo từng dòng: 54 tệp chỉ tốn
+/// đúng một lần readdir mỗi thư mục con, và mtime tiện thể báo phiên đang chạy ở
+/// nơi khác.
+fn ledger_index() -> HashMap<String, (PathBuf, SystemTime)> {
+    let mut out = HashMap::new();
+    let root = Path::new(&std::env::var("HOME").unwrap_or_default()).join(".qoder/projects");
+    let Ok(projects) = std::fs::read_dir(root) else {
+        return out;
+    };
+    for project in projects.flatten() {
+        let Ok(files) = std::fs::read_dir(project.path()) else {
             continue;
         };
-        let reader = std::io::BufReader::new(std::io::Read::take(file, 256 * 1024));
-        for line in std::io::BufRead::lines(reader).take(512).flatten() {
-            let Ok(record) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            let Some(message) = record.get("message") else {
-                continue;
-            };
-            let human = record.get("type").and_then(Value::as_str) == Some("human")
-                || message.get("role").and_then(Value::as_str) == Some("user");
-            if !human || record.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+        for file in files.flatten() {
+            let path = file.path();
+            if path.extension().and_then(OsStr::to_str) != Some("jsonl") {
                 continue;
             }
-            let text = match message.get("content") {
-                Some(Value::String(s)) => Some(s.as_str()),
-                Some(Value::Array(parts)) => parts.iter().find_map(|p| {
-                    (p.get("type").and_then(Value::as_str) == Some("text"))
-                        .then(|| p.get("text").and_then(Value::as_str))
-                        .flatten()
-                }),
-                _ => None,
+            let Some(id) = path.file_stem().and_then(OsStr::to_str) else {
+                continue;
             };
-            // Bản ghi `<local-command-caveat>…` là text do CLI chèn, không phải câu hỏi.
-            let said = text.map(str::trim).filter(|s| !s.is_empty() && !s.starts_with('<'));
-            if let Some(said) = said {
-                let one = said.split_whitespace().collect::<Vec<_>>().join(" ");
-                return Some(one.chars().take(80).collect());
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+                continue;
             }
+            let Ok(md) = file.metadata() else {
+                continue;
+            };
+            let key = id.to_string();
+            out.insert(key, (path, md.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+        }
+    }
+    out
+}
+
+/// Ledger được ghi từng record một, nên tệp sửa trong vòng 90 giây mà qlab không
+/// chạy turn nào nghĩa là có qodercli khác đang làm việc trên phiên đó
+/// (đo: phiên sống 1-21 s, phiên ngủ ≥475 s).
+fn is_fresh(when: SystemTime) -> bool {
+    when.elapsed().is_ok_and(|age| age.as_secs() < 90)
+}
+
+fn title_from_ledger_file(file: &Path) -> Option<String> {
+    let Ok(handle) = std::fs::File::open(file) else {
+        return None;
+    };
+    let reader = std::io::BufReader::new(std::io::Read::take(handle, 256 * 1024));
+    for line in std::io::BufRead::lines(reader).take(512).flatten() {
+        let Ok(record) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let Some(message) = record.get("message") else {
+            continue;
+        };
+        let human = record.get("type").and_then(Value::as_str) == Some("human")
+            || message.get("role").and_then(Value::as_str) == Some("user");
+        if !human || record.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let text = match message.get("content") {
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(Value::Array(parts)) => parts.iter().find_map(|p| {
+                (p.get("type").and_then(Value::as_str) == Some("text"))
+                    .then(|| p.get("text").and_then(Value::as_str))
+                    .flatten()
+            }),
+            _ => None,
+        };
+        // Bản ghi `<local-command-caveat>…` là text do CLI chèn, không phải câu hỏi.
+        let said = text
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.starts_with('<'));
+        if let Some(said) = said {
+            let one = said.split_whitespace().collect::<Vec<_>>().join(" ");
+            return Some(one.chars().take(80).collect());
         }
     }
     None
@@ -462,6 +497,8 @@ pub async fn sessions_list(
                 title: c.title,
                 cwd: c.environment_id,
                 updated_at: c.updated_at,
+                // Cloud không có ledger ở máy này nên không biết phiên sống hay ngủ.
+                live: None,
             })
             .collect());
     }
@@ -479,6 +516,7 @@ pub async fn sessions_list(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let index = ledger_index();
     Ok(rows
         .iter()
         .filter_map(|r| {
@@ -489,9 +527,10 @@ pub async fn sessions_list(
                 .map(str::trim)
                 .filter(|t| !t.is_empty() && *t != "Empty conversation")
                 .map(str::to_string);
+            let ledger = index.get(&session_id);
             Some(SessionRow {
                 conn_id: conn_id.clone(),
-                title: listed.or_else(|| title_from_ledger(&session_id)),
+                title: listed.or_else(|| ledger.and_then(|(file, _)| title_from_ledger_file(file))),
                 session_id,
                 cwd: r
                     .get("cwd")
@@ -502,6 +541,7 @@ pub async fn sessions_list(
                     .get("updatedAt")
                     .and_then(Value::as_str)
                     .map(str::to_string),
+                live: ledger.map(|(_, when)| is_fresh(*when)),
             })
         })
         .collect())
