@@ -175,6 +175,8 @@ const DEFAULT_SIDEBAR = 268;
 const MAX_RESTORED_TABS = 5;
 /** Phiên mở ở terminal khác không phát tín hiệu gì cho qlab nên phải tự hỏi lại. */
 const SESSION_POLL_MS = 20000;
+/** Cửa sổ ẩn thì chậm lại chứ không ngừng: qlab là màn hình theo dõi chạy nền. */
+const HIDDEN_POLL_MS = 60000;
 /** Ngưỡng `is_fresh` bên Rust; turn của mình vừa xong thì ledger cũng còn "tươi". */
 const OWN_TURN_MS = 90_000;
 
@@ -220,6 +222,7 @@ class Store {
   private scanning = false;
   private tick: number | null = null;
   private scan: number | null = null;
+  private onVisibility: (() => void) | null = null;
 
   // ---------------------------------------------------------------- subscribe
 
@@ -732,10 +735,26 @@ class Store {
       this.fail("khởi động", e);
     }
     if (this.tick === null) this.tick = window.setInterval(() => this.bump(), 30000);
-    // `boot()` chạy lại khi reconnect nên phải guards kẻo chồng interval.
-    if (this.scan === null) {
-      this.scan = window.setInterval(() => void this.rescan(), SESSION_POLL_MS);
+    // `boot()` chạy lại khi reconnect nên phải guards kẻo chồng timer.
+    if (this.scan === null) this.scheduleScan();
+    if (!this.onVisibility) {
+      this.onVisibility = () => {
+        // Cửa sổ hiện lại thì quét ngay, khỏi chờ nốt nhịp 60 s khi người dùng quay về.
+        if (!document.hidden) void this.rescan();
+      };
+      document.addEventListener("visibilitychange", this.onVisibility);
     }
+  }
+
+  /**
+   * App chạy nền chính là lúc cần biết phiên mới, nên cửa sổ ẩn chỉ giãn nhịp chứ không
+   * dừng — ẩn cửa sổ rồi mở qodercli ở terminal là trường hợp người dùng phàn nàn nhất.
+   */
+  private scheduleScan() {
+    const ms = document.hidden ? HIDDEN_POLL_MS : SESSION_POLL_MS;
+    this.scan = window.setTimeout(() => {
+      void this.rescan().finally(() => this.scheduleScan());
+    }, ms);
   }
 
   private async ensureEvents() {
@@ -754,8 +773,12 @@ class Store {
       this.tick = null;
     }
     if (this.scan !== null) {
-      window.clearInterval(this.scan);
+      window.clearTimeout(this.scan);
       this.scan = null;
+    }
+    if (this.onVisibility) {
+      document.removeEventListener("visibilitychange", this.onVisibility);
+      this.onVisibility = null;
     }
     if (this.flushTimer !== null) {
       window.clearTimeout(this.flushTimer);
@@ -783,7 +806,7 @@ class Store {
    * thị — CLI đang quay turn có thể chưa trả lời ngay, báo lỗi là toast mọc đều.
    */
   private async rescan() {
-    if (this.restoring || this.scanning || document.hidden) return;
+    if (this.restoring || this.scanning) return;
     this.scanning = true;
     try {
       for (const c of this.s.conns.filter((k) => k.state === "ready" && k.connId !== CLOUD_CONN)) {
