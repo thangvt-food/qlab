@@ -298,7 +298,7 @@ async fn handle_server_request(
         None => json!({ "outcome": { "outcome": "cancelled" } }),
     };
     if let Err(e) = conn
-        .write(&json!({ "jsonrpc": "2.0", "id": req_id, "result": { "outcome": outcome } }))
+        .write(&json!({ "jsonrpc": "2.0", "id": req_id, "result": outcome }))
         .await
     {
         log::warn!("{}: không gửi được trả lời permission: {e}", conn.id);

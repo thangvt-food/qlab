@@ -42,7 +42,7 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
             available: true,
             version: Some(u.version.clone()),
             notes: u.body.clone(),
-            date: u.date.map(|d| d.rfc3339().to_string()),
+            date: u.date.map(|d| d.to_string()),
         },
         None => UpdateInfo {
             current_version: current,
