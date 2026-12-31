@@ -87,6 +87,14 @@ fn which(bin: &str) -> bool {
     })
 }
 
+/// Lỗi phía webview không có đường nào xuống `qlab.log` (target Webview của
+/// tauri-plugin-log chỉ đi một chiều Rust → console), nên màn trắng không để lại
+/// dấu vết. Đây là kênh duy nhất còn lại.
+#[tauri::command]
+pub fn webview_error(msg: String) {
+    log::error!("[webview] {msg}");
+}
+
 #[tauri::command]
 pub fn hosts_list(st: State<'_, Arc<AppState>>) -> Result<Vec<HostCfg>, String> {
     state(&st).store.hosts().map_err(Error::msg)

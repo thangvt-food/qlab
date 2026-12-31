@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { reportError } from "./api";
 import App from "./App";
 import "./styles.css";
 
@@ -15,8 +16,8 @@ if (host) {
 
 // Last-resort visibility: a rendering bug must not look like a dead app.
 window.addEventListener("error", (e) => {
-  console.error("[qlab] uncaught", e.message);
+  reportError(`[qlab] uncaught ${e.message}`);
 });
 window.addEventListener("unhandledrejection", (e) => {
-  console.error("[qlab] unhandled rejection", e.reason);
+  reportError(`[qlab] unhandled rejection ${String(e.reason)}`);
 });

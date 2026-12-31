@@ -1,5 +1,6 @@
 // Small shared primitives: formatting, the connection dot, modal shell, error boundary.
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { reportError } from "../api";
 import type { ConnState } from "../types";
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
@@ -100,7 +101,7 @@ export class ErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error(`[qlab:${this.props.label}]`, error, info.componentStack);
+    reportError(`[qlab:${this.props.label}] ${error.message}${info.componentStack ?? ""}`);
   }
 
   render() {

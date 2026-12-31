@@ -61,6 +61,12 @@ export function errorMessage(e: unknown): string {
   }
 }
 
+/** console.error chưa đủ để lần ra lỗi sau này — ghi hẳn xuống `qlab.log`. */
+export function reportError(msg: string): void {
+  console.error(msg);
+  call<void>("webview_error", { msg }).catch(() => {});
+}
+
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!inTauri()) {
     throw new ApiError(command, "qlab chỉ chạy trong cửa sổ ứng dụng Tauri");

@@ -48,6 +48,7 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            commands::webview_error,
             commands::hosts_list,
             commands::hosts_upsert,
             commands::hosts_delete,
@@ -109,6 +110,13 @@ pub fn run() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("qlab khởi động thất bại");
+        .build(tauri::generate_context!())
+        .expect("qlab khởi động thất bại")
+        .run(|_app, event| match event {
+            tauri::RunEvent::ExitRequested { code, .. } => {
+                log::info!("nhận yêu cầu thoát (code={code:?})");
+            }
+            tauri::RunEvent::Exit => log::info!("thoát sạch"),
+            _ => {}
+        });
 }
