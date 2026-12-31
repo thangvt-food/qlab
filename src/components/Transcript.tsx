@@ -141,11 +141,7 @@ export function Transcript({ connId, sessionId }: { connId: string; sessionId: s
     const el = scroller.current;
     // distance from the bottom stays constant while older rows are prepended
     const anchor = el ? el.scrollHeight - el.clientHeight - el.scrollTop : 0;
-    if (hasMoreLoaded) {
-      setVisible((v) => v + PAGE);
-    } else {
-      void store.loadEarlier(key);
-    }
+    setVisible((v) => v + PAGE);
     window.requestAnimationFrame(() => {
       const box = scroller.current;
       if (box) box.scrollTop = box.scrollHeight - box.clientHeight - anchor;
@@ -173,18 +169,16 @@ export function Transcript({ connId, sessionId }: { connId: string; sessionId: s
           </p>
         ) : (
           <>
-            <button
-              type="button"
-              className="btn btn--ghost transcript__more"
-              onClick={loadEarlier}
-              disabled={loading}
-            >
-              {loading
-                ? "đang tải…"
-                : hasMoreLoaded
-                  ? `Xem thêm ${Math.min(PAGE, start)} tin trước`
-                  : "Tải hội thoại cũ hơn"}
-            </button>
+            {hasMoreLoaded ? (
+              <button
+                type="button"
+                className="btn btn--ghost transcript__more"
+                onClick={loadEarlier}
+                disabled={loading}
+              >
+                {loading ? "đang tải…" : `Xem thêm ${Math.min(PAGE, start)} tin trước`}
+              </button>
+            ) : null}
             {shown.map((it, i) => (
               <ItemRow key={`${it.seq}-${i}`} item={it} />
             ))}

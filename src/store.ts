@@ -1328,11 +1328,6 @@ class Store {
   async installUpdate() {
     await this.attempt("update_install", () => cmd.updateInstall());
   }
-
-  async loadEarlier(key: string) {
-    const { connId, sessionId } = parseKey(key);
-    await this.loadSnapshot(connId, sessionId);
-  }
 }
 
 export function cloudRows(list: CloudSession[]): SessionRow[] {
