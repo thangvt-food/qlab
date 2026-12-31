@@ -71,23 +71,58 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
 
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
+    // Transfer ~80 MB từ GitHub thi thoảng gãy giữa chừng (`error decoding response
+    // body`, quan sát 12/31 14:41) — thêm một lần thử lại khỏi bắt người dùng bấm lại.
+    let mut last = String::new();
+    for attempt in 1..=2 {
+        match install_once(&app).await {
+            Ok(true) => {
+                log::info!("updater: cài xong (lần {attempt}), khởi động lại");
+                status(&app, "ready", Some("đã cài, khởi động lại".into()));
+                relaunch(&app);
+                return Ok(());
+            }
+            Ok(false) => return Ok(()),
+            Err(e) => {
+                last = e;
+                log::warn!("updater: lần {attempt} thất bại: {last}");
+                if attempt == 1 {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                }
+            }
+        }
+    }
+    status(&app, "error", Some(last.clone()));
+    Err(last)
+}
+
+async fn install_once(app: &AppHandle) -> Result<bool, String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
-        return Ok(());
+        return Ok(false);
     };
-    status(&app, "installing", Some(update.version.clone()));
     log::info!("updater: bắt đầu cài {}", update.version);
-    let result = update
+    status(&app, "installing", Some(update.version.clone()));
+    update
         .download_and_install(|_chunk, _total| {}, || {})
-        .await;
-    if let Err(e) = result {
-        let msg = e.to_string();
-        log::warn!("updater: cài thất bại: {msg}");
-        status(&app, "error", Some(msg.clone()));
-        return Err(msg);
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// `app.restart()` re-exec `current_exe()`, mà của AppImage thì nằm trong mount tạm
+/// vừa bị gỡ đúng lúc tiến trình cũ thoát — instance mới bật được ~1 s rồi chết
+/// (nhật ký 12/31 14:45). Runtime đặt `APPIMAGE` = đường dẫn tệp thật, chạy cái đó.
+fn relaunch(app: &AppHandle) {
+    if let Ok(img) = std::env::var("APPIMAGE") {
+        match std::process::Command::new(&img).spawn() {
+            Ok(_) => {
+                log::info!("updater: mở lại từ {img}");
+                return app.exit(0);
+            }
+            Err(e) => log::warn!("updater: không mở lại được ({e}) — phải tự bật lại"),
+        }
     }
-    log::info!("updater: cài xong, khởi động lại");
-    status(&app, "ready", Some("đã cài, khởi động lại".into()));
     app.restart()
 }
 
