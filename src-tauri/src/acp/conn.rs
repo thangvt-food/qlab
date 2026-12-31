@@ -100,22 +100,29 @@ impl Conn {
         }
     }
 
+    /// `Sender` is neither `Copy` nor `Clone` and dashmap only hands out shared
+    /// references, so the whole map has to be drained before the replies go out.
+    fn take_pending(&self) -> Vec<oneshot::Sender<Result<Value>>> {
+        let ids: Vec<u64> = self.pending.iter().map(|e| *e.key()).collect();
+        ids.into_iter()
+            .filter_map(|id| self.pending.remove(&id).map(|(_, tx)| tx))
+            .collect()
+    }
+
     pub async fn kill(&self) {
         self.alive.store(false, Ordering::Relaxed);
         let mut child = self.child.lock().await;
         let _ = child.start_kill();
-        for entry in self.pending.iter() {
-            let _ = entry.value().send(Err(Error::Cancelled));
+        for tx in self.take_pending() {
+            let _ = tx.send(Err(Error::Cancelled));
         }
-        self.pending.clear();
     }
 
     pub fn fail_all(&self, reason: &str) {
         self.alive.store(false, Ordering::Relaxed);
-        for entry in self.pending.iter() {
-            let _ = entry.value().send(Err(Error::Acp(reason.to_string())));
+        for tx in self.take_pending() {
+            let _ = tx.send(Err(Error::Acp(reason.to_string())));
         }
-        self.pending.clear();
     }
 }
 

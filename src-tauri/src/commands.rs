@@ -833,6 +833,7 @@ pub async fn cloud_confirm(
         message.as_deref(),
     )
     .await
+    .map(|_| ())
     .map_err(|e| e.to_string())
 }
 
