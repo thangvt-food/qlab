@@ -105,8 +105,12 @@ export interface SessionView {
   /** session_open/session_new succeeded: the CLI side of this session is live */
   resumed: boolean;
   turnActive: boolean;
-  /** epoch ms qlab kết thúc turn của mình — ledger còn "tươi" thêm một lúc sau đó. */
-  turnEndedAt: number;
+  /**
+   * epoch ms lần cuối chính qlab làm động ledger (turn kết thúc, `session/load` xong).
+   * Ledger còn "tươi" một lúc sau đó nên phải trừ, nếu không mỗi lần bật app là mấy
+   * tab restore mọc dấu "chạy ở nơi khác" — `session/load` tự nó đã chạm tệp.
+   */
+  ownTouchAt: number;
   error: string | null;
   seqSeed: number;
   lastCloudType: string | null;
@@ -148,7 +152,7 @@ function newView(): SessionView {
     loading: false,
     resumed: false,
     turnActive: false,
-    turnEndedAt: 0,
+    ownTouchAt: 0,
     error: null,
     seqSeed: 1_000_000,
     lastCloudType: null,
@@ -397,9 +401,9 @@ class Store {
   }
 
   /**
-   * Ledger được ghi lúc qlab không quay turn nào → có chỗ khác đang làm việc trên
-   * phiên đó. Turn của mình vừa kết thúc cũng để lại tệp "tươi" nên phải trừ một
-   * cửa sổ bằng đúng ngưỡng bên Rust, nếu không dấu báo mọc sau mỗi lượt hỏi.
+   * Ledger được ghi lúc qlab không đụng vào phiên nào → có chỗ khác đang làm việc trên
+   * phiên đó. Phải trừ cửa sổ bằng đúng ngưỡng `is_fresh` bên Rust kể từ lần qlab tự
+   * chạm ledger: turn vừa xong lẫn `session/load` lúc restore tab đều để lại tệp "tươi".
    */
   foreignLive(key: string): boolean {
     const { connId, sessionId } = parseKey(key);
@@ -407,7 +411,7 @@ class Store {
     if (!row?.live) return false;
     const v = this.s.views.get(key);
     if (v?.turnActive) return false;
-    return Date.now() - (v?.turnEndedAt ?? 0) > OWN_TURN_MS;
+    return Date.now() - (v?.ownTouchAt ?? 0) > OWN_TURN_MS;
   }
 
   cwdOf(key: string): string {
@@ -583,7 +587,7 @@ class Store {
     this.replaceItems(v, [...v.items, item]);
     if (item.kind === "turn_end" && v.turnActive) {
       v.turnActive = false;
-      v.turnEndedAt = Date.now();
+      v.ownTouchAt = Date.now();
       this.bump();
     }
     this.bumpKey(key);
@@ -902,6 +906,7 @@ class Store {
     const v = this.ensure(key);
     v.meta = meta;
     v.resumed = true;
+    v.ownTouchAt = Date.now();
     v.turnActive = meta.running;
     v.error = null;
     v.loaded = true;
@@ -1105,6 +1110,8 @@ class Store {
     v.snapshotLimit = useLimit;
     v.loaded = true;
     v.error = null;
+    // `session_snapshot` đính phiên vào CLI và CLI chạm tệp ledger ngay lúc đó.
+    v.ownTouchAt = Date.now();
     this.bumpKey(key);
     this.bump();
   }
@@ -1129,6 +1136,7 @@ class Store {
     const meta = await this.guard("session_open", () => cmd.sessionOpen(connId, sessionId, dir));
     if (!meta) return false;
     v.resumed = true;
+    v.ownTouchAt = Date.now();
     this.onMeta(meta);
     // cwd chỉ biết chắc sau `session/load`, mà layout ghi lúc mở tab thì kịp trước
     // đó — lưu lại lần nữa để lần sau bật app mở đúng phiên.
@@ -1260,7 +1268,7 @@ class Store {
     if (!ok) return;
     const v = this.ensure(key);
     v.turnActive = false;
-    v.turnEndedAt = Date.now();
+    v.ownTouchAt = Date.now();
     this.bumpKey(key);
     this.bump();
   }
