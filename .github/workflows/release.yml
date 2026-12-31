@@ -98,6 +98,8 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           generate_release_notes: true
+          # Chạy lại cùng một tag phải thay được asset cũ (ví dụ bản chưa ký).
+          overwrite_files: true
           files: release/*
 
       - name: Attach updater manifest
