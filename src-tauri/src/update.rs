@@ -102,7 +102,7 @@ async fn install_once(app: &AppHandle) -> Result<bool, String> {
         return Ok(false);
     };
     log::info!("updater: bắt đầu cài {}", update.version);
-    status(&app, "installing", Some(update.version.clone()));
+    status(app, "installing", Some(update.version.clone()));
     update
         .download_and_install(|_chunk, _total| {}, || {})
         .await
