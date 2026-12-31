@@ -100,7 +100,7 @@ function HostBlock(props: { host: HostCfg; query: string }) {
                     <span className="srow__pulse" title={`${n} yêu cầu chờ duyệt`} />
                   ) : v?.turnActive ? (
                     <span className="spin spin--sm" title="đang chạy" />
-                  ) : r.live && !v?.resumed ? (
+                  ) : store.foreignLive(key) ? (
                     <span className="srow__other" title="đang chạy ở nơi khác" />
                   ) : (
                     <span className="srow__gap" />

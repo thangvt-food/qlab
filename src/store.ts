@@ -105,6 +105,8 @@ export interface SessionView {
   /** session_open/session_new succeeded: the CLI side of this session is live */
   resumed: boolean;
   turnActive: boolean;
+  /** epoch ms qlab kết thúc turn của mình — ledger còn "tươi" thêm một lúc sau đó. */
+  turnEndedAt: number;
   error: string | null;
   seqSeed: number;
   lastCloudType: string | null;
@@ -146,6 +148,7 @@ function newView(): SessionView {
     loading: false,
     resumed: false,
     turnActive: false,
+    turnEndedAt: 0,
     error: null,
     seqSeed: 1_000_000,
     lastCloudType: null,
@@ -168,6 +171,8 @@ const DEFAULT_SIDEBAR = 268;
 const MAX_RESTORED_TABS = 5;
 /** Phiên mở ở terminal khác không phát tín hiệu gì cho qlab nên phải tự hỏi lại. */
 const SESSION_POLL_MS = 20000;
+/** Ngưỡng `is_fresh` bên Rust; turn của mình vừa xong thì ledger cũng còn "tươi". */
+const OWN_TURN_MS = 90_000;
 
 class Store {
   private s: State = {
@@ -391,6 +396,20 @@ class Store {
     return shortId(sessionId);
   }
 
+  /**
+   * Ledger được ghi lúc qlab không quay turn nào → có chỗ khác đang làm việc trên
+   * phiên đó. Turn của mình vừa kết thúc cũng để lại tệp "tươi" nên phải trừ một
+   * cửa sổ bằng đúng ngưỡng bên Rust, nếu không dấu báo mọc sau mỗi lượt hỏi.
+   */
+  foreignLive(key: string): boolean {
+    const { connId, sessionId } = parseKey(key);
+    const row = this.rowsFor(connId).find((r) => r.sessionId === sessionId);
+    if (!row?.live) return false;
+    const v = this.s.views.get(key);
+    if (v?.turnActive) return false;
+    return Date.now() - (v?.turnEndedAt ?? 0) > OWN_TURN_MS;
+  }
+
   cwdOf(key: string): string {
     const { connId, sessionId } = parseKey(key);
     const view = this.s.views.get(key);
@@ -564,6 +583,7 @@ class Store {
     this.replaceItems(v, [...v.items, item]);
     if (item.kind === "turn_end" && v.turnActive) {
       v.turnActive = false;
+      v.turnEndedAt = Date.now();
       this.bump();
     }
     this.bumpKey(key);
@@ -1240,6 +1260,7 @@ class Store {
     if (!ok) return;
     const v = this.ensure(key);
     v.turnActive = false;
+    v.turnEndedAt = Date.now();
     this.bumpKey(key);
     this.bump();
   }
