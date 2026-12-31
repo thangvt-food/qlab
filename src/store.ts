@@ -208,6 +208,7 @@ class Store {
    * lên, phiên Xoá mất rồi) — tuyệt đối không toast kèm app mở lên toàn lỗi.
    */
   private restoring = false;
+  private scanning = false;
   private tick: number | null = null;
   private scan: number | null = null;
 
@@ -754,12 +755,27 @@ class Store {
   /**
    * qodercli mở ở terminal khác chẳng báo gì cho qlab nên danh sách phải tự đi hỏi
    * lại; thiếu bước này là phiên mới ở nơi khác không bao giờ xuất hiện. Cloud đã có
-   * SSE riêng nên không nổ API định kỳ.
+   * SSE riêng nên không nổ API định kỳ, và lỗi thì im lặng giữ danh sách đang hiển
+   * thị — CLI đang quay turn có thể chưa trả lời ngay, báo lỗi là toast mọc đều.
    */
   private async rescan() {
-    if (this.restoring || document.hidden) return;
-    const live = this.s.conns.filter((c) => c.state === "ready" && c.connId !== CLOUD_CONN);
-    for (const c of live) await this.refreshSessions(c.connId);
+    if (this.restoring || this.scanning || document.hidden) return;
+    this.scanning = true;
+    try {
+      for (const c of this.s.conns.filter((k) => k.state === "ready" && k.connId !== CLOUD_CONN)) {
+        try {
+          const rows = await cmd.sessionsList(c.connId);
+          if (rows) {
+            this.s.rows.set(c.connId, rows);
+            this.bump();
+          }
+        } catch {
+          /* để lại danh sách cũ */
+        }
+      }
+    } finally {
+      this.scanning = false;
+    }
   }
 
   private restoreTabs() {
