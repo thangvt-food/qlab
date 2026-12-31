@@ -22,6 +22,20 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Kiểm tag khớp version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          # Chặn sớm trước khi dựng 8 phút: tag cắt từ commit chưa bump version vẫn
+          # build ra binary mang version cũ, manifest tự nhận version cũ nên app
+          # đang chạy đúng bản đó tưởng đã là mới nhất (v0.1.10, 12/31).
+          want="${GITHUB_REF_NAME#v}"
+          have="$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
+          if [ "$want" != "$have" ]; then
+            echo "::error::tag v$want nhưng tauri.conf.json là $have — commit này chưa bump version"
+            exit 1
+          fi
+
       - name: Install system dependencies
         run: |
           sudo apt-get update
