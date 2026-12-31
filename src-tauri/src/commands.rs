@@ -349,8 +349,7 @@ fn cwd_from_ledger(session_id: &str) -> Option<String> {
     let rd = std::fs::read_dir(Path::new(&home).join(".qoder/projects")).ok()?;
     let mut loose: Option<String> = None;
     for dir in rd.flatten() {
-        let Ok(file) = std::fs::File::open(dir.path().join(format!("{session_id}.jsonl")))
-        else {
+        let Ok(file) = std::fs::File::open(dir.path().join(format!("{session_id}.jsonl"))) else {
             continue;
         };
         // Đọc tối đa 1 MiB: ledger của phiên dài có thể hàng chục MB, mà cwd thì
@@ -491,10 +490,7 @@ pub async fn session_open(
 ) -> Result<SessionMeta, String> {
     let st = state(&st);
     let host = st.store.host(&conn_id).map_err(Error::msg)?;
-    let host_kind = host
-        .as_ref()
-        .map(|h| h.kind)
-        .unwrap_or(ConnKind::Local);
+    let host_kind = host.as_ref().map(|h| h.kind).unwrap_or(ConnKind::Local);
 
     if host_kind == ConnKind::Cloud {
         let pat = st.secrets.pat().ok_or("chưa có PAT")?;

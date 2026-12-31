@@ -379,7 +379,11 @@ async fn handle_server_request(
     log::info!(
         "{}: req={req_id} hết chờ bằng cách {}",
         conn.id,
-        if expired { "hết hạn" } else { "người dùng chọn" }
+        if expired {
+            "hết hạn"
+        } else {
+            "người dùng chọn"
+        }
     );
 
     let outcome = match &choice {

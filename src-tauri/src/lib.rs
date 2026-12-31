@@ -26,13 +26,18 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(
+            // `.target()` chỉ nối thêm vào mặc định [Stdout, LogDir{None}], mà
+            // LogDir{None} đã trỏ đúng tệp qlab.log rồi -> hai rotator cùng ghi một
+            // tệp, mỗi dòng xuất hiện hai lần và ngưỡng xoay mặc định chỉ 40 KB.
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
-                .target(tauri_plugin_log::Target::new(
-                    tauri_plugin_log::TargetKind::LogDir {
+                .max_file_size(2_000_000)
+                .targets([
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
                         file_name: Some("qlab".into()),
-                    },
-                ))
+                    }),
+                ])
                 .build(),
         )
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
