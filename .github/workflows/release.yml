@@ -1,0 +1,120 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build AppImage (Linux)
+    runs-on: ubuntu-22.04
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libssl-dev \
+            patchelf \
+            file
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Decide updater mode
+        shell: bash
+        id: updater
+        run: |
+          # Bản đầu tiên chưa có khoá: build vẫn phải ra AppImage, chỉ tắt ký.
+          if grep -q 'REPLACE_WITH' src-tauri/tauri.conf.json; then
+            echo "::warning::updater pubkey còn là placeholder — tắt createUpdaterArtifacts"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::warning::thiếu TAURI_SIGNING_PRIVATE_KEY — tắt createUpdaterArtifacts"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        shell: bash
+        env:
+          SIGNED: ${{ steps.updater.outputs.signed }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            npx tauri build
+          else
+            npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+
+      - name: Collect bundles
+        shell: bash
+        run: |
+          mkdir -p release
+          find src-tauri/target/release/bundle -type f \
+            \( -name '*.sig' -o -name '*.deb' -o \( -name '*.AppImage' ! -name 'linuxdeploy*' \) \) \
+            -exec cp {} release/ \;
+          # GitHub đổi dấu cách trong tên asset thành dấu chấm; đặt tên lại cho khớp ngay từ đầu.
+          find release -type f -name '* *' -exec sh -c 'mv "$1" "${1// /.}"' _ {} \;
+          ls -la release
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qlab-linux
+          path: release/
+          retention-days: 14
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: release/*
+
+      - name: Attach updater manifest
+        if: startsWith(github.ref, 'refs/tags/v') && steps.updater.outputs.signed == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # URL asset phải lấy từ API release vừa tạo, không suy từ tên cục bộ.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[].name' > assets.txt
+          python3 .github/scripts/updater-manifest.py \
+            --dir release \
+            --assets assets.txt \
+            --config src-tauri/tauri.conf.json \
+            --tag "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --out latest.json
+          cat latest.json
+          gh release upload "$TAG" latest.json --clobber

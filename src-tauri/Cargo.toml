@@ -1,0 +1,42 @@
+[package]
+name = "qlab"
+version = "0.1.0"
+description = "qlab — điều khiển tập trung các session Qoder agent"
+authors = ["thangvt-food"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "qlab_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-log = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "time", "sync", "macros"] }
+futures-util = "0.3"
+dashmap = "6"
+uuid = { version = "1", features = ["v4"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "rustls-tls-native-roots", "stream"] }
+log = "0.4"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = true
+panic = "abort"
+
+[profile.dev]
+opt-level = 0
+debug = 1
