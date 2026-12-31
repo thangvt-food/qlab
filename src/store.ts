@@ -365,7 +365,14 @@ class Store {
     if (view?.meta?.title) return view.meta.title;
     const { connId, sessionId } = parseKey(key);
     const row = this.rowsFor(connId).find((r) => r.sessionId === sessionId);
-    if (row?.title) return row.title;
+    // CLI trả về "Empty conversation" cho phiên tạo qua ACP và không đặt lại, nên
+    // bốn tab mới cùng tên một khối — lấy dòng nhắn đầu làm nhãn để phân biệt.
+    if (row?.title && row.title !== "Empty conversation") return row.title;
+    const head = view?.items.find((i) => i.kind === "user");
+    if (head?.kind === "user") {
+      const said = head.text.trim();
+      if (said) return said.slice(0, 48);
+    }
     return shortId(sessionId);
   }
 
