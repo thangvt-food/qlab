@@ -1084,7 +1084,7 @@ class Store {
         .map((t) => {
           const key = keyOf(t.connId, t.sessionId);
           const cwd = t.cwd || this.cwdOf(key);
-          return { ...t, cwd: cwd || null };
+          return { ...t, cwd: cwd || undefined };
         })
         .filter((t) => !!t.cwd)
         .slice(-MAX_RESTORED_TABS);

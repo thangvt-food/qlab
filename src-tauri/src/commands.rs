@@ -326,8 +326,9 @@ fn shell_quote(s: &str) -> String {
 
 /// qodercli chỉ chịu `session/load` khi được đưa đúng project root, còn
 /// `session/list` thì trả `cwd:""` cho mọi phiên nằm ngoài project hiện hành.
-/// Ledger của CLI lưu cwd thật ở bản ghi `workspace-directories` đầu file
-/// `<project>/<sessionId>.jsonl`, nên suy ngược ra được từ đó.
+/// Ledger `<project>/<sessionId>.jsonl` cất cwd thật, nhưng vị trí bản ghi thì
+/// không cố định (`workspace-directories` có thể nằm tận dòng 26 của 28), nên quét
+/// tối đa 256 dòng / 1 MiB và nhận cả khoá `cwd` của các bản ghi message.
 fn cwd_from_ledger(session_id: &str) -> Option<String> {
     if session_id.is_empty()
         || !session_id
@@ -338,32 +339,41 @@ fn cwd_from_ledger(session_id: &str) -> Option<String> {
     }
     let home = std::env::var("HOME").unwrap_or_default();
     let rd = std::fs::read_dir(Path::new(&home).join(".qoder/projects")).ok()?;
+    let mut loose: Option<String> = None;
     for dir in rd.flatten() {
         let Ok(file) = std::fs::File::open(dir.path().join(format!("{session_id}.jsonl")))
         else {
             continue;
         };
-        let reader = std::io::BufReader::new(file);
-        for line in reader.lines().take(8).flatten() {
+        // Đọc tối đa 1 MiB: ledger của phiên dài có thể hàng chục MB, mà cwd thì
+        // nằm ở các bản ghi đầu.
+        let reader = std::io::BufReader::new(std::io::Read::take(file, 1 << 20));
+        for line in std::io::BufRead::lines(reader).take(256).flatten() {
             let Ok(record) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if record.get("type").and_then(Value::as_str) != Some("workspace-directories") {
+            if record.get("type").and_then(Value::as_str) == Some("workspace-directories") {
+                if let Some(cwd) = record
+                    .get("directories")
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    return Some(cwd.to_string());
+                }
                 continue;
             }
-            let cwd = record
-                .get("directories")
-                .and_then(Value::as_array)
-                .and_then(|a| a.first())
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_string);
-            if cwd.is_some() {
-                return cwd;
+            if loose.is_none() {
+                loose = record
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string);
             }
         }
     }
-    None
+    loose
 }
 
 #[tauri::command]
@@ -414,20 +424,15 @@ pub async fn sessions_list(
     Ok(rows
         .iter()
         .filter_map(|r| {
-            let session_id = r.get("sessionId")?.as_str()?.to_string();
-            let mut cwd = r
-                .get("cwd")
-                .and_then(Value::as_str)
-                .filter(|c| !c.is_empty())
-                .map(str::to_string);
-            if cwd.is_none() && host_kind == ConnKind::Local {
-                cwd = cwd_from_ledger(&session_id);
-            }
             Some(SessionRow {
                 conn_id: conn_id.clone(),
-                session_id,
+                session_id: r.get("sessionId")?.as_str()?.to_string(),
                 title: r.get("title").and_then(Value::as_str).map(str::to_string),
-                cwd,
+                cwd: r
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|c| !c.is_empty())
+                    .map(str::to_string),
                 updated_at: r
                     .get("updatedAt")
                     .and_then(Value::as_str)
@@ -477,10 +482,9 @@ pub async fn session_open(
     st: State<'_, Arc<AppState>>,
 ) -> Result<SessionMeta, String> {
     let st = state(&st);
-    let host_kind = st
-        .store
-        .host(&conn_id)
-        .map_err(Error::msg)?
+    let host = st.store.host(&conn_id).map_err(Error::msg)?;
+    let host_kind = host
+        .as_ref()
         .map(|h| h.kind)
         .unwrap_or(ConnKind::Local);
 
@@ -506,12 +510,22 @@ pub async fn session_open(
     }
 
     let conn = st.registry.conn(&conn_id).ok_or("chưa kết nối")?;
-    // cwd rỗng thì CLI chỉ trả -32602 khó hiểu, nên dò project root trước khi hỏi.
+    // cwd rỗng thì CLI chỉ trả -32602 khó hiểu, nên tự dò project root trong ledger;
+    // phiên rỗng không có bản ghi nào thì lấy thư mục mặc định của host.
     let cwd = match cwd.trim() {
         c if !c.is_empty() => c.to_string(),
         _ => cwd_from_ledger(&session_id)
-            .ok_or_else(|| format!("không tìm thấy project root của phiên {session_id}"))?,
+            .or_else(|| {
+                host.and_then(|h| h.cwd_default)
+                    .filter(|d| !d.trim().is_empty())
+            })
+            .unwrap_or_default(),
     };
+    if cwd.trim().is_empty() {
+        return Err(format!(
+            "không xác định được thư mục dự án của phiên {session_id}"
+        ));
+    }
     let res = conn
         .request(
             "session/load",
