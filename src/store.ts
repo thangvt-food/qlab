@@ -623,7 +623,7 @@ class Store {
 
       await this.ensureEvents();
 
-      void this.guard("pat_status", () => cmd.patStatus().then((p) => this.setPat(p)));
+      void this.guard("pat_status", () => cmd.patStatus().then((p) => this.applyPat(p)));
       void this.guard("cloud_sessions", () => cmd.cloudSessions().then((c) => this.setCloud(c)));
       await this.loadSessionsForConnected();
       this.restoreTabs();
@@ -698,7 +698,7 @@ class Store {
     };
   }
 
-  private setPat(pat: PatStatus) {
+  private applyPat(pat: PatStatus) {
     this.s.pat = pat;
     this.bump();
   }
@@ -1199,7 +1199,7 @@ class Store {
     const ok = await this.attempt("pat_set", () => cmd.patSet(token));
     if (!ok) return;
     const st = await this.guard("pat_status", () => cmd.patStatus());
-    if (st) this.setPat(st);
+    if (st) this.applyPat(st);
     this.toast("Đã lưu token Qoder", "info");
   }
 
@@ -1207,7 +1207,7 @@ class Store {
     const ok = await this.attempt("pat_clear", () => cmd.patClear());
     if (!ok) return;
     const st = await this.guard("pat_status", () => cmd.patStatus());
-    if (st) this.setPat(st);
+    if (st) this.applyPat(st);
     this.toast("Đã xoá token", "warn");
   }
 

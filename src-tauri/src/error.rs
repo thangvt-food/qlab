@@ -1,5 +1,3 @@
-use std::fmt;
-
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("ACP: {0}")]
