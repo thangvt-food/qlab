@@ -41,7 +41,7 @@ impl Registry {
     }
 
     pub fn conn(&self, id: &str) -> Option<Arc<Conn>> {
-        self.inner.conns.get(id).map(|c| c.clone())
+        self.inner.conns.get(id).map(|c| c.value().clone())
     }
 
     pub async fn remove_conn(&self, id: &str) {
@@ -82,7 +82,7 @@ impl Registry {
     }
 
     pub fn all_status(&self) -> Vec<ConnStatus> {
-        self.inner.states.iter().map(|s| s.clone()).collect()
+        self.inner.states.iter().map(|s| s.value().clone()).collect()
     }
 
     pub fn session(
@@ -116,10 +116,7 @@ impl Registry {
             log::debug!("bỏ qua update vì {sid} đang bận");
             return;
         };
-        let update = match params.get("update") {
-            Some(u) => u,
-            None => &params,
-        };
+        let update = params.get("update").unwrap_or(&params);
         if guard.meta.cwd.is_empty() {
             if let Some(cwd) = params.get("cwd").and_then(Value::as_str) {
                 guard.meta.cwd = cwd.to_string();
@@ -220,10 +217,13 @@ impl Registry {
             .notification()
             .builder()
             .title("qlab — đang chờ bạn duyệt")
-            .body(format!(
-                "{}",
-                req.tool_call.title.chars().take(140).collect::<String>()
-            ))
+            .body(
+                req.tool_call
+                    .title
+                    .chars()
+                    .take(140)
+                    .collect::<String>(),
+            )
             .show();
     }
 }

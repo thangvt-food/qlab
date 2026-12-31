@@ -379,7 +379,7 @@ pub async fn stream_session(
             return;
         };
         let url = format!("{CLOUD_BASE}/sessions/{session_id}/events/stream");
-        let last = cloud.cursors.get(&session_id).map(|c| c.clone());
+        let last = cloud.cursors.get(&session_id).map(|c| c.value().clone());
         let mut req = cloud.http.get(&url).bearer_auth(&pat);
         if let Some(last) = &last {
             req = req.header("Last-Event-ID", last);
