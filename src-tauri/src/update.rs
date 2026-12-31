@@ -53,11 +53,18 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
         },
     };
     if info.available {
+        log::info!(
+            "updater: có bản mới {} (đang chạy {})",
+            info.version.clone().unwrap_or_default(),
+            info.current_version
+        );
         status(
             &app,
             "ready",
             Some(info.version.clone().unwrap_or_default()),
         );
+    } else {
+        log::info!("updater: đã là bản mới nhất ({})", info.current_version);
     }
     Ok(info)
 }
@@ -69,14 +76,17 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         return Ok(());
     };
     status(&app, "installing", Some(update.version.clone()));
+    log::info!("updater: bắt đầu cài {}", update.version);
     let result = update
         .download_and_install(|_chunk, _total| {}, || {})
         .await;
     if let Err(e) = result {
         let msg = e.to_string();
+        log::warn!("updater: cài thất bại: {msg}");
         status(&app, "error", Some(msg.clone()));
         return Err(msg);
     }
+    log::info!("updater: cài xong, khởi động lại");
     status(&app, "ready", Some("đã cài, khởi động lại".into()));
     app.restart()
 }
@@ -85,11 +95,17 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
 /// window without the user asking for it.
 pub fn auto_check(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
+        log::info!(
+            "updater: kiểm tra tự động sau {}s, lặp mỗi {} giờ",
+            STARTUP_DELAY.as_secs(),
+            CHECK_INTERVAL.as_secs() / 3600
+        );
         tokio::time::sleep(STARTUP_DELAY).await;
         loop {
             match app.updater() {
                 Ok(updater) => match updater.check().await {
                     Ok(Some(u)) => {
+                        log::info!("updater: bản mới {} sẵn sàng tự báo", u.version);
                         let _ = app.emit(
                             events::UPDATE_STATUS,
                             json!({
@@ -100,10 +116,10 @@ pub fn auto_check(app: AppHandle) {
                         );
                     }
                     Ok(None) => {}
-                    Err(e) => log::debug!("updater: {e}"),
+                    Err(e) => log::warn!("updater: kiểm tra thất bại: {e}"),
                 },
                 Err(e) => {
-                    log::debug!("updater unavailable: {e}");
+                    log::warn!("updater: không dùng được: {e}");
                     return;
                 }
             }
