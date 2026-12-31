@@ -120,7 +120,7 @@ impl Registry {
             log::debug!("bỏ qua update vì {sid} đang bận");
             return;
         };
-        let update = params.get("update").unwrap_or(&params);
+        let update = params.get("update").unwrap_or(params);
         if guard.meta.cwd.is_empty() {
             if let Some(cwd) = params.get("cwd").and_then(Value::as_str) {
                 guard.meta.cwd = cwd.to_string();

@@ -202,7 +202,7 @@ pub async fn connect(
         }
     };
 
-    let (conn, stdout) = Conn::new(host_id.to_string(), host_id.to_string(), host.kind, io);
+    let (conn, stdout) = Conn::new(host_id.to_string(), host_id.to_string(), io);
     registry.insert_conn(Arc::clone(&conn));
     tauri::async_runtime::spawn(reader_loop(
         app.clone(),
@@ -250,7 +250,7 @@ pub async fn conn_disconnect(
     }
     st.registry.remove_conn(&conn_id).await;
     st.registry
-        .status(&app, &conn_id, &conn_id, ConnState::Closed, None);
+        .status(&app, &conn_id, &conn_id, ConnState::Idle, None);
     Ok(())
 }
 

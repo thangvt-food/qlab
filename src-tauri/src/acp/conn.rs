@@ -15,7 +15,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 use crate::acp::project::{
-    permission_options, tool_view_from, ConnKind, ConnState, PermissionRequest, PermissionResolved,
+    permission_options, tool_view_from, ConnState, PermissionRequest, PermissionResolved,
 };
 use crate::error::{Error, Result};
 use crate::events;
@@ -26,7 +26,6 @@ pub const PERMISSION_TTL: Duration = Duration::from_secs(600);
 pub struct Conn {
     pub id: String,
     pub host_id: String,
-    pub kind: ConnKind,
     stdin: Arc<AsyncMutex<ChildStdin>>,
     child: Arc<AsyncMutex<Child>>,
     next_id: AtomicU64,
@@ -38,7 +37,6 @@ impl Conn {
     pub fn new(
         id: String,
         host_id: String,
-        kind: ConnKind,
         io: crate::acp::transport::ChildIo,
     ) -> (Arc<Self>, ChildStdout) {
         let conn = Arc::new(Self {
@@ -46,7 +44,6 @@ impl Conn {
             child: Arc::new(AsyncMutex::new(io.child)),
             id,
             host_id,
-            kind,
             next_id: AtomicU64::new(1),
             alive: AtomicBool::new(true),
             pending: Arc::new(DashMap::new()),

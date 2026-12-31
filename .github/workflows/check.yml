@@ -67,12 +67,7 @@ jobs:
 
       - name: clippy
         working-directory: src-tauri
-        # TODO(qlab): bỏ continue-on-error + bật lại -D warnings sau khi dọn hết
-        # lint của lượt đầu. if: always() để lấy đủ danh sách lint cùng lượt với
-        # cargo check, khỏi mất thêm vòng CI chỉ để đọc cảnh báo.
-        if: always()
-        continue-on-error: true
-        run: cargo clippy --all-targets
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Upload Cargo.lock
         if: always()
