@@ -92,6 +92,7 @@ function withArgs(base: Record<string, unknown>, extra?: Record<string, unknown>
 
 export const cmd = {
   appInfo: () => call<AppInfo>("app_info"),
+  debugEnabled: () => call<boolean>("debug_enabled"),
 
   hostsList: () => call<HostCfg[]>("hosts_list"),
   hostsUpsert: (host: HostCfg) => call<void>("hosts_upsert", { host }),

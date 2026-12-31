@@ -2,6 +2,7 @@ mod acp;
 mod cloud;
 mod commands;
 mod config;
+mod debug;
 mod error;
 mod events;
 mod registry;
@@ -49,6 +50,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::webview_error,
+            debug::debug_enabled,
+            debug::debug_out,
             commands::hosts_list,
             commands::hosts_upsert,
             commands::hosts_delete,
@@ -92,6 +95,7 @@ pub fn run() {
             });
             app.manage(Arc::clone(&state));
             tray::build(&handle);
+            debug::start(handle.clone());
             update::auto_check(handle.clone());
             // Re-connect hosts the user marked enabled, so the window opens with
             // the local agent already available.

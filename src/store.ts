@@ -284,6 +284,41 @@ class Store {
     return this.s.layout.activeTab ?? null;
   }
 
+  /** Bản tóm tắt cho cầu nối debug (`QLAB_DEBUG=1`): đủ để biết UI đang ở đâu. */
+  debugState(): Record<string, unknown> {
+    return {
+      ready: this.s.ready,
+      activeKey: this.activeKey(),
+      tabs: this.s.layout.openTabs,
+      conns: this.s.conns.map((c) => ({ id: c.connId, state: c.state, error: c.error ?? null })),
+      sessions: [...this.s.views.entries()].map(([key, v]) => ({
+        key,
+        loaded: v.loaded,
+        loading: v.loading,
+        resumed: v.resumed,
+        turnActive: v.turnActive,
+        items: v.items.length,
+        pending: v.pending.map((p) => ({
+          id: p.requestId,
+          tool: p.toolCall.id,
+          title: p.toolCall.title.slice(0, 80),
+          options: p.options.map((o) => `${o.optionId}:${o.kind}`),
+        })),
+        config: (v.meta?.configOptions ?? []).map(
+          (o) => `${o.id}=${o.currentValue ?? "?"}/${o.options.length}`,
+        ),
+        error: v.error,
+      })),
+      rows: [...this.s.rows.entries()].map(([k, r]) => `${k}:${r.length}`),
+      cloud: this.s.cloud.length,
+      pat: this.s.pat ? { set: this.s.pat.set, storage: this.s.pat.storage } : null,
+      update: this.s.update ? { available: this.s.update.available, version: this.s.update.version } : null,
+      updateState: this.s.updateState,
+      settingsOpen: this.s.settingsOpen,
+      toasts: this.s.toasts.map((t) => t.text),
+    };
+  }
+
   sidebarWidth(): number {
     return this.s.layout.sidebarWidth ?? DEFAULT_SIDEBAR;
   }

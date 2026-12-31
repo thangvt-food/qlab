@@ -1,6 +1,6 @@
 [package]
 name = "qlab"
-version = "0.1.2"
+version = "0.1.3"
 description = "qlab — điều khiển tập trung các session Qoder agent"
 authors = ["thangvt-food"]
 edition = "2021"
@@ -24,7 +24,7 @@ tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "time", "sync", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "net", "time", "sync", "macros"] }
 futures-util = "0.3"
 dashmap = "6"
 uuid = { version = "1", features = ["v4"] }

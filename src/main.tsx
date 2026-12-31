@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { reportError } from "./api";
+import { installDebugBridge } from "./debug";
 import App from "./App";
 import "./styles.css";
 
@@ -12,6 +13,7 @@ if (host) {
       <App />
     </StrictMode>,
   );
+  void installDebugBridge();
 }
 
 // Last-resort visibility: a rendering bug must not look like a dead app.
