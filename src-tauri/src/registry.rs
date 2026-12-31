@@ -141,6 +141,27 @@ impl Registry {
         });
     }
 
+    /// Giá trị mode/model mà CLI báo ngược về — áp vào projection rồi emit meta để
+    /// select trên UI không lệch với thực tế.
+    pub fn apply_config_option(
+        &self,
+        app: &AppHandle,
+        conn_id: &str,
+        session_id: &str,
+        config_id: &str,
+        value: &str,
+    ) {
+        let state = self.session(conn_id, session_id, "");
+        let app = app.clone();
+        let config_id = config_id.to_string();
+        let value = value.to_string();
+        tauri::async_runtime::spawn(async move {
+            let mut g = state.lock().await;
+            crate::acp::project::set_current_value(&mut g.meta.config_options, &config_id, &value);
+            g.emit_meta(&app);
+        });
+    }
+
     pub fn snapshot(&self, conn_id: &str, session_id: &str, limit: usize) -> Snapshot {
         let pending = self.pending_for(conn_id, session_id);
         match self

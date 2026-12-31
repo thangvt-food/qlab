@@ -3,7 +3,15 @@
 //   global -> structural changes (hosts, conns, rows, tabs, approvals, toasts)
 //   key    -> text content of one session (chunks, tool upserts)
 // so a typing stream in one pane never re-renders the sidebar.
-import { cmd, errorMessage, inTauri, subscribeEvents, type Handlers, type Layout } from "./api";
+import {
+  cmd,
+  errorMessage,
+  inTauri,
+  subscribeEvents,
+  type Handlers,
+  type Layout,
+  type LayoutTab,
+} from "./api";
 import type {
   AppInfo,
   CloudSession,
@@ -145,6 +153,8 @@ function normalizeTool(t: ToolCallView): ToolCallView {
 }
 
 const DEFAULT_SIDEBAR = 268;
+/** Số tab nhớ lại giữa các lần mở app; nhiều hơn là CLI phải load lại cả chục transcript. */
+const MAX_RESTORED_TABS = 5;
 
 class Store {
   private s: State = {
@@ -180,6 +190,11 @@ class Store {
   private pendingIndex = new Map<string, string>();
   private stopEvents: (() => void) | null = null;
   private booted = false;
+  /**
+   * Đang resume mấy tab của lần chạy trước. Fail ở đây là chuyện thường (host chưa
+   * lên, phiên Xoá mất rồi) — tuyệt đối không toast kèm app mở lên toàn lỗi.
+   */
+  private restoring = false;
   private tick: number | null = null;
 
   // ---------------------------------------------------------------- subscribe
@@ -414,6 +429,8 @@ class Store {
 
   private fail(where: string, e: unknown) {
     const msg = errorMessage(e);
+    // Tab restore thất bại thì cứ để trắng — người dùng bấm vào sẽ tải lại.
+    if (this.restoring) return;
     this.toast(msg, "error");
     const key = this.activeKey();
     if (key) {
@@ -671,10 +688,41 @@ class Store {
   }
 
   private restoreTabs() {
-    for (const t of this.s.layout.openTabs) {
-      if (t.connId === CLOUD_CONN) continue;
-      void this.loadSnapshot(t.connId, t.sessionId);
+    // `session/load` phát lại nguyên transcript, nên gọi đồng loạt chục phiên một
+    // lượt là UI đứng hình — ưu tiên tab đang chọn rồi đi dần qua các tab khác.
+    const active = this.s.layout.activeTab;
+    const rank = (t: LayoutTab) => (keyOf(t.connId, t.sessionId) === active ? 0 : 1);
+    const queue = this.s.layout.openTabs
+      .filter((t) => t.connId !== CLOUD_CONN)
+      .sort((a, b) => rank(a) - rank(b))
+      .slice(0, MAX_RESTORED_TABS);
+    void (async () => {
+      this.restoring = true;
+      try {
+        for (const t of queue) {
+          // CLI còn đang spawn thì `session/load` chỉ trả "chưa kết nối".
+          if (!(await this.waitReady(t.connId))) break;
+          await this.ensureLoaded(t.connId, t.sessionId, t.cwd ?? undefined);
+        }
+      } finally {
+        this.restoring = false;
+        this.bump();
+      }
+    })();
+  }
+
+  /** Phải `session/load` (đính phiên vào CLI) thì snapshot mới có nội dung. */
+  private async ensureLoaded(connId: string, sessionId: string, cwd?: string) {
+    if (!(await this.resume(keyOf(connId, sessionId), cwd))) return;
+    await this.loadSnapshot(connId, sessionId);
+  }
+
+  private async waitReady(connId: string, tries = 40): Promise<boolean> {
+    for (let i = 0; i < tries; i += 1) {
+      if (this.connFor(connId)?.state === "ready") return true;
+      await new Promise((r) => window.setTimeout(r, 250));
     }
+    return false;
   }
 
   // ------------------------------------------------------------------ handlers
@@ -971,6 +1019,9 @@ class Store {
     if (!meta) return false;
     v.resumed = true;
     this.onMeta(meta);
+    // cwd chỉ biết chắc sau `session/load`, mà layout ghi lúc mở tab thì kịp trước
+    // đó — lưu lại lần nữa để lần sau bật app mở đúng phiên.
+    this.persistLayout();
     return true;
   }
 
@@ -1002,7 +1053,7 @@ class Store {
     this.bump();
     const { connId, sessionId } = parseKey(key);
     const v = this.s.views.get(key);
-    if ((!v || !v.loaded) && connId !== CLOUD_CONN) void this.loadSnapshot(connId, sessionId);
+    if ((!v || !v.loaded) && connId !== CLOUD_CONN) void this.ensureLoaded(connId, sessionId);
   }
 
   cycleTab(delta: number) {
@@ -1026,7 +1077,20 @@ class Store {
     if (this.layoutTimer !== null) window.clearTimeout(this.layoutTimer);
     this.layoutTimer = window.setTimeout(() => {
       this.layoutTimer = null;
-      void this.attempt("layout_set", () => cmd.layoutSet(this.s.layout));
+      // Chỉ nhớ mấy tab gần nhất và chỉ khi đã chắc cwd — resume thiếu cwd là CLI
+      // báo -32602 ngay lúc bật app.
+      const tabs = this.s.layout.openTabs
+        .filter((t) => t.connId !== CLOUD_CONN)
+        .map((t) => {
+          const key = keyOf(t.connId, t.sessionId);
+          const cwd = t.cwd || this.cwdOf(key);
+          return { ...t, cwd: cwd || null };
+        })
+        .filter((t) => !!t.cwd)
+        .slice(-MAX_RESTORED_TABS);
+      void this.attempt("layout_set", () =>
+        cmd.layoutSet({ ...this.s.layout, openTabs: tabs }),
+      );
     }, 500);
   }
 

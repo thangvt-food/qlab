@@ -181,6 +181,7 @@ pub async fn connect(
     }
 
     registry.status(app, host_id, host_id, ConnState::Connecting, None);
+    log::info!("kết nối {host_id} ({:?})", host.kind);
     let spawned = match host.kind {
         ConnKind::Ssh => {
             let alias = host.alias.clone().unwrap_or_default();
@@ -197,6 +198,7 @@ pub async fn connect(
         Ok(io) => io,
         Err(e) => {
             let msg = e.to_string();
+            log::error!("kết nối {host_id} thất bại: {msg}");
             registry.status(app, host_id, host_id, ConnState::Error, Some(msg.clone()));
             return Err(msg);
         }
@@ -322,6 +324,48 @@ fn shell_quote(s: &str) -> String {
     out
 }
 
+/// qodercli chỉ chịu `session/load` khi được đưa đúng project root, còn
+/// `session/list` thì trả `cwd:""` cho mọi phiên nằm ngoài project hiện hành.
+/// Ledger của CLI lưu cwd thật ở bản ghi `workspace-directories` đầu file
+/// `<project>/<sessionId>.jsonl`, nên suy ngược ra được từ đó.
+fn cwd_from_ledger(session_id: &str) -> Option<String> {
+    if session_id.is_empty()
+        || !session_id
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '-')
+    {
+        return None;
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    let rd = std::fs::read_dir(Path::new(&home).join(".qoder/projects")).ok()?;
+    for dir in rd.flatten() {
+        let Ok(file) = std::fs::File::open(dir.path().join(format!("{session_id}.jsonl")))
+        else {
+            continue;
+        };
+        let reader = std::io::BufReader::new(file);
+        for line in reader.lines().take(8).flatten() {
+            let Ok(record) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if record.get("type").and_then(Value::as_str) != Some("workspace-directories") {
+                continue;
+            }
+            let cwd = record
+                .get("directories")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string);
+            if cwd.is_some() {
+                return cwd;
+            }
+        }
+    }
+    None
+}
+
 #[tauri::command]
 pub async fn sessions_list(
     conn_id: String,
@@ -370,15 +414,20 @@ pub async fn sessions_list(
     Ok(rows
         .iter()
         .filter_map(|r| {
+            let session_id = r.get("sessionId")?.as_str()?.to_string();
+            let mut cwd = r
+                .get("cwd")
+                .and_then(Value::as_str)
+                .filter(|c| !c.is_empty())
+                .map(str::to_string);
+            if cwd.is_none() && host_kind == ConnKind::Local {
+                cwd = cwd_from_ledger(&session_id);
+            }
             Some(SessionRow {
                 conn_id: conn_id.clone(),
-                session_id: r.get("sessionId")?.as_str()?.to_string(),
+                session_id,
                 title: r.get("title").and_then(Value::as_str).map(str::to_string),
-                cwd: r
-                    .get("cwd")
-                    .and_then(Value::as_str)
-                    .filter(|c| !c.is_empty())
-                    .map(str::to_string),
+                cwd,
                 updated_at: r
                     .get("updatedAt")
                     .and_then(Value::as_str)
@@ -457,6 +506,12 @@ pub async fn session_open(
     }
 
     let conn = st.registry.conn(&conn_id).ok_or("chưa kết nối")?;
+    // cwd rỗng thì CLI chỉ trả -32602 khó hiểu, nên dò project root trước khi hỏi.
+    let cwd = match cwd.trim() {
+        c if !c.is_empty() => c.to_string(),
+        _ => cwd_from_ledger(&session_id)
+            .ok_or_else(|| format!("không tìm thấy project root của phiên {session_id}"))?,
+    };
     let res = conn
         .request(
             "session/load",
@@ -469,6 +524,10 @@ pub async fn session_open(
         Ok(res) => {
             let mut g = state.lock().await;
             g.apply_create_result(&app, &res, &cwd);
+            log::info!(
+                "mở phiên {session_id} ok: cwd={cwd} configOptions={}",
+                g.meta.config_options.len()
+            );
             g.meta.clone()
         }
         // The CLI refuses to load a session the process still holds open; that
@@ -477,7 +536,11 @@ pub async fn session_open(
             let g = state.lock().await;
             g.meta.clone()
         }
-        Err(e) => return Err(e.to_string()),
+        Err(e) => {
+            let msg = e.to_string();
+            log::warn!("session/load {session_id} thất bại: {msg}");
+            return Err(msg);
+        }
     };
     Ok(meta)
 }
@@ -611,11 +674,13 @@ pub async fn session_prompt(
         match outcome {
             Ok(res) => {
                 let reason = res.get("stopReason").and_then(Value::as_str);
+                log::info!("prompt {session_id} xong: stopReason={reason:?}");
                 let usage = crate::acp::project::parse_usage(&res);
                 g.apply_turn_end(&app2, reason, usage, None);
             }
             Err(e) => {
                 let msg = e.to_string();
+                log::warn!("prompt {session_id} lỗi: {msg}");
                 g.apply_turn_end(&app2, None, None, Some(&msg));
             }
         }

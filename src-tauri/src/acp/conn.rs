@@ -158,6 +158,7 @@ pub async fn reader_loop(
         }
     }
     conn.fail_all("luồng stdio đã đóng");
+    log::info!("{}: child kết thúc, đóng kết nối", conn.id);
     let closed = registry.take_permissions_for(&conn.id);
     for p in closed {
         let _ = app.emit(
@@ -180,54 +181,115 @@ pub async fn reader_loop(
 }
 
 async fn dispatch(app: &AppHandle, registry: &Arc<Registry>, conn: &Arc<Conn>, msg: Value) {
-    let has_method = msg.get("method").is_some();
-    let id = msg.get("id").and_then(Value::as_u64);
-
-    if has_method {
-        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
-        match method {
-            "session/update" | "session/request_permission" => {
-                let registry = registry.clone();
-                let app = app.clone();
-                let conn = Arc::clone(conn);
-                let msg = msg.clone();
-                let method = method.to_string();
-                // Never block the read loop on a human decision.
-                tauri::async_runtime::spawn(async move {
-                    handle_server_request(&app, &registry, &conn, &method, msg, id).await;
-                });
-            }
-            other => {
-                if let Some(id) = id {
-                    let _ = conn
-                        .write(&json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "error": { "code": -32601, "message": "client does not implement this method" }
-                        }))
-                        .await;
-                    log::warn!("{}: từ chối yêu cầu {other} từ server", conn.id);
+    let Some(method) = msg.get("method").and_then(Value::as_str) else {
+        // Không có `method` ⇒ đây là phản hồi cho request ta đã gửi; id luôn là số
+        // vì ta tự cấp số.
+        if let Some(id) = msg.get("id").and_then(Value::as_u64) {
+            if let Some((_, tx)) = conn.pending.remove(&id) {
+                if let Some(err) = msg.get("error") {
+                    let code = err.get("code").and_then(Value::as_i64).unwrap_or(-1);
+                    let message = err
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("lỗi")
+                        .to_string();
+                    let _ = tx.send(Err(Error::Rpc(format!("{message} (code {code})"))));
+                } else {
+                    let _ = tx.send(Ok(msg.get("result").cloned().unwrap_or(Value::Null)));
                 }
             }
         }
         return;
-    }
+    };
 
-    if let Some(id) = id {
-        if let Some((_, tx)) = conn.pending.remove(&id) {
-            if let Some(err) = msg.get("error") {
-                let code = err.get("code").and_then(Value::as_i64).unwrap_or(-1);
-                let message = err
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("lỗi")
-                    .to_string();
-                let _ = tx.send(Err(Error::Rpc(format!("{message} (code {code})"))));
-            } else {
-                let _ = tx.send(Ok(msg.get("result").cloned().unwrap_or(Value::Null)));
+    // JSON-RPC cho phép id kiểu chuỗi, nên phải giữ nguyên bản để trả về; và request
+    // có id mà ta im lặng thì CLI treo tới hết timeout của nó.
+    let raw_id = msg.get("id").cloned();
+    match method {
+        "session/update" | "session/request_permission" => {
+            let registry = registry.clone();
+            let app = app.clone();
+            let conn = Arc::clone(conn);
+            let msg = msg.clone();
+            let method = method.to_string();
+            let num_id = raw_id.as_ref().and_then(Value::as_u64);
+            // Never block the read loop on a human decision.
+            tauri::async_runtime::spawn(async move {
+                handle_server_request(&app, &registry, &conn, &method, msg, num_id, raw_id).await;
+            });
+        }
+        "session/set_config_option" | "session/set_mode" | "session/set_model" => {
+            let registry = registry.clone();
+            let app = app.clone();
+            let conn = Arc::clone(conn);
+            let msg = msg.clone();
+            let method = method.to_string();
+            tauri::async_runtime::spawn(async move {
+                handle_config_notice(&app, &registry, &conn, &method, &msg, raw_id).await;
+            });
+        }
+        other => {
+            if let Some(id) = raw_id {
+                let _ = conn
+                    .write(&json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32601, "message": "client does not implement this method" }
+                    }))
+                    .await;
+                log::warn!(
+                    "{}: từ chối yêu cầu {other} từ server (params {} byte)",
+                    conn.id,
+                    msg.get("params")
+                        .map(|p| p.to_string().len())
+                        .unwrap_or_default()
+                );
             }
         }
     }
+}
+
+/// qodercli đẩy ngược cho client mỗi lần config đổi — kể cả khi chính ta là người
+/// gọi. Bỏ qua thì select mode/model trên UI lệch mãi so với CLI.
+async fn handle_config_notice(
+    app: &AppHandle,
+    registry: &Arc<Registry>,
+    conn: &Arc<Conn>,
+    method: &str,
+    msg: &Value,
+    raw_id: Option<Value>,
+) {
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    if let Some(id) = raw_id {
+        let _ = conn
+            .write(&json!({ "jsonrpc": "2.0", "id": id, "result": {} }))
+            .await;
+    }
+    let Some(session_id) = params.get("sessionId").and_then(Value::as_str) else {
+        return;
+    };
+    let (config_id, value) = match method {
+        "session/set_mode" => (
+            "mode",
+            params.get("modeId").and_then(Value::as_str).unwrap_or(""),
+        ),
+        "session/set_model" => (
+            "model",
+            params.get("modelId").and_then(Value::as_str).unwrap_or(""),
+        ),
+        _ => (
+            params.get("configId").and_then(Value::as_str).unwrap_or(""),
+            params
+                .get("value")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        ),
+    };
+    if config_id.is_empty() || value.is_empty() {
+        return;
+    }
+    log::info!("phiên {session_id}: CLI báo config đổi → {config_id}={value}");
+    registry.apply_config_option(app, &conn.id, session_id, config_id, value);
 }
 
 async fn handle_server_request(
@@ -237,9 +299,10 @@ async fn handle_server_request(
     method: &str,
     msg: Value,
     id: Option<u64>,
+    raw_id: Option<Value>,
 ) {
     if method == "session/update" {
-        if let Some(id) = id {
+        if let Some(id) = raw_id {
             let _ = conn
                 .write(&json!({ "jsonrpc": "2.0", "id": id, "result": {} }))
                 .await;
@@ -250,7 +313,19 @@ async fn handle_server_request(
     }
 
     // session/request_permission
-    let Some(req_id) = id else { return };
+    let Some(req_id) = id else {
+        // Bảng pending chỉ khoá theo số; id dạng khác thì trả lời huỷ để CLI đi tiếp.
+        if let Some(id) = raw_id {
+            let _ = conn
+                .write(&json!({
+                    "jsonrpc": "2.0", "id": id,
+                    "result": { "outcome": { "outcome": "cancelled" } }
+                }))
+                .await;
+            log::warn!("{}: request_permission có id không phải số", conn.id);
+        }
+        return;
+    };
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     let session_id = params
         .get("sessionId")
@@ -289,6 +364,11 @@ async fn handle_server_request(
     });
     let _ = app.emit(events::PERMISSION_REQUEST, req.clone());
     registry.notify_attention(app, &req);
+    log::info!(
+        "{}: xin duyệt req={req_id} session={session_id} tool_call={}",
+        conn.id,
+        req.tool_call.id
+    );
 
     let choice = tokio::select! {
         v = rx => v.unwrap_or(None),
@@ -296,6 +376,11 @@ async fn handle_server_request(
     };
     let expired = choice.is_none();
     registry.forget_permission(&conn.id, req_id);
+    log::info!(
+        "{}: req={req_id} hết chờ bằng cách {}",
+        conn.id,
+        if expired { "hết hạn" } else { "người dùng chọn" }
+    );
 
     let outcome = match &choice {
         Some(option_id) => json!({ "outcome": { "outcome": "selected", "optionId": option_id } }),

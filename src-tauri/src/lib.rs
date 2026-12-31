@@ -34,6 +34,14 @@ pub fn run() {
                 ))
                 .build(),
         )
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            log::info!("đã có qlab chạy — focus cửa sổ cũ thay vì mở instance thứ hai");
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())

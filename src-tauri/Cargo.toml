@@ -1,6 +1,6 @@
 [package]
 name = "qlab"
-version = "0.1.0"
+version = "0.1.1"
 description = "qlab — điều khiển tập trung các session Qoder agent"
 authors = ["thangvt-food"]
 edition = "2021"
@@ -20,6 +20,7 @@ tauri-plugin-process = "2"
 tauri-plugin-window-state = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-log = "2"
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
